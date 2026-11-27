@@ -21,12 +21,29 @@ RUN apt-get update \
     && corepack enable \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p "$ANDROID_HOME/cmdline-tools" \
-    && curl -fsSL -o /tmp/cmdline-tools.zip \
+RUN set -eu \
+    && mkdir -p "$ANDROID_HOME/cmdline-tools" \
+    && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/cmdline-tools.zip \
         "https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS}_latest.zip" \
     && unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools" \
     && mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest" \
     && rm /tmp/cmdline-tools.zip \
-    && yes | sdkmanager --licenses >/dev/null \
-    && sdkmanager --install $ANDROID_PACKAGES >/dev/null \
+    && proxy="${HTTPS_PROXY:-${https_proxy:-}}" \
+    && proxy_args="" \
+    && if [ -n "$proxy" ]; then \
+         hostport="${proxy#*://}"; hostport="${hostport%%/*}"; \
+         host="${hostport%:*}"; port="${hostport##*:}"; \
+         proxy_args="--proxy=http --proxy_host=${host} --proxy_port=${port}"; \
+       fi \
+    && yes | sdkmanager $proxy_args --licenses >/dev/null \
+    && for pkg in $ANDROID_PACKAGES; do \
+         echo "Installing $pkg..." >&2; \
+         ok=0; \
+         for attempt in 1 2 3 4 5; do \
+           if sdkmanager $proxy_args --install "$pkg" >/dev/null; then ok=1; break; fi; \
+           echo "sdkmanager failed on $pkg (attempt $attempt/5); retrying..." >&2; \
+           sleep $((attempt * 5)); \
+         done; \
+         [ "$ok" -eq 1 ]; \
+       done \
     && chmod -R a+rwX "$ANDROID_HOME"
