@@ -45,7 +45,7 @@ jobs:
           ref="${{ inputs.ref || 'main' }}"
           sha=$(git ls-remote "$UPSTREAM" "refs/heads/$ref" "refs/tags/$ref" | head -1 | cut -f1)
           [[ -n "$sha" ]] || sha=$ref
-          published=$(curl -fsS "$PUBLIC_BASE_URL/t3-code/android/latest.json" | jq -r .upstream_sha || true)
+          published=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 20 "$PUBLIC_BASE_URL/t3-code/android/latest.json" | jq -r .upstream_sha || true)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           if [[ "$sha" == "$published" && "${{ inputs.force }}" != "true" ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -74,12 +74,13 @@ jobs:
           keys="$RUNNER_TEMP/keys"
           mkdir -m 700 "$keys"
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keys/nightly.p12"
-          mkdir -p "$RUNNER_TEMP/out"
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/.gradle"
           # Workspace paths are bind-mounted at the same location; the build image holds the
           # whole Android/Node toolchain so the runner image stays generic.
           docker run --rm \
             -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY -e http_proxy -e https_proxy -e no_proxy \
             -e NODE_USE_ENV_PROXY=1 \
+            -e GRADLE_USER_HOME="$RUNNER_TEMP/.gradle" \
             -e ANDROID_KEYSTORE="$keys/nightly.p12" \
             -e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_PASSWORD -e ANDROID_KEY_ALIAS \
             -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" \

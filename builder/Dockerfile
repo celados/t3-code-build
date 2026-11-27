@@ -7,7 +7,7 @@ FROM eclipse-temurin:17-jdk-noble
 
 ARG NODE_MAJOR=24
 ARG CMDLINE_TOOLS=13114758
-ARG ANDROID_PACKAGES="platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.1.12297006 cmake;3.22.1"
+ARG ANDROID_PACKAGES="platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;27.1.12297006 cmake;3.22.1"
 
 ENV ANDROID_HOME=/opt/android-sdk \
     ANDROID_SDK_ROOT=/opt/android-sdk \

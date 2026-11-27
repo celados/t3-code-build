@@ -20,9 +20,10 @@ apk="$out/$apk_name"
 sha256=$(sha256sum "$apk" | cut -d' ' -f1)
 
 # A stalled transfer (oh's egress drops to a few KB/s at peak) fails after 60s below 100KB/s and is
-# retried, instead of hanging until the job timeout. Timeouts count as transient for --retry.
+# retried, instead of hanging until the job timeout. --retry-all-errors also covers proxy drops
+# like curl (52) Empty reply from server, which curl does not treat as transient by default.
 s3() {
-  curl -fsS --retry 5 --retry-delay 10 --connect-timeout 20 --speed-limit 102400 --speed-time 60 \
+  curl -fsS --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 20 --speed-limit 102400 --speed-time 60 \
     --aws-sigv4 "aws:amz:auto:s3" --user "$R2_ACCESS_KEY_ID:$R2_SECRET_ACCESS_KEY" "$@"
 }
 put() { # <file> <key> <content-type> <cache-control>
@@ -43,7 +44,7 @@ s3 -o /dev/null -X PUT -H "x-amz-copy-source: /$R2_BUCKET/$prefix/builds/$apk_na
 put "$out/latest.json" "$prefix/latest.json" application/json "no-cache"
 
 # Read back through the public domain, not the S3 endpoint we just wrote to.
-served=$(curl -fsS "$PUBLIC_BASE_URL/$prefix/latest.json" | jq -r .sha256)
+served=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 20 "$PUBLIC_BASE_URL/$prefix/latest.json" | jq -r .sha256)
 [[ "$served" == "$sha256" ]] || { echo "latest.json not served yet ($served)" >&2; exit 1; }
 # The bucket token is object-scoped (no lifecycle rules), so retention happens here. APK names
 # start with nightly.<date>, so lexical order is build order.

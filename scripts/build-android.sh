@@ -64,16 +64,33 @@ sed -i -E \
   "$gradle_file"
 
 cd android
-# The proxy path drops an occasional TLS handshake; Gradle's own retries cover most of it and a
-# second invocation resumes from what the first one already resolved and compiled.
-export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.internal.repository.max.retries=6 -Dorg.gradle.internal.repository.initial.backoff=2000"
-gradle() {
-  ./gradlew assembleRelease \
+# The proxy path drops an occasional TLS handshake or times out; Gradle does not retry
+# SSLHandshakeException internally, so retry transient network failures up to several times.
+# Each attempt resumes from whatever earlier attempts already cached in GRADLE_USER_HOME.
+export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=120000 -Dorg.gradle.internal.repository.max.retries=8 -Dorg.gradle.internal.repository.initial.backoff=2000"
+gradle_log=$(mktemp)
+trap 'rm -f "$gradle_log"' EXIT
+max_attempts=${GRADLE_MAX_ATTEMPTS:-5}
+for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+  if ./gradlew assembleRelease \
     --no-daemon \
     --max-workers="$workers" \
-    -PreactNativeArchitectures="$archs"
-}
-gradle || { echo "gradle failed; retrying once" >&2; gradle; }
+    -PreactNativeArchitectures="$archs" \
+    2>&1 | tee "$gradle_log"; then
+    break
+  fi
+  if ((attempt == max_attempts)); then
+    echo "gradle failed after $max_attempts attempts" >&2
+    exit 1
+  fi
+  if ! grep -qE 'Could not (resolve|GET|HEAD|get resource)|Remote host terminated the handshake|SSLHandshakeException|SSL peer shut down incorrectly|Connection reset|EOFException|Read timed out|Connect timed out|Failed to find Build Tools|was not found in any of the following sources' "$gradle_log"; then
+    echo "gradle failed with a non-transient error; not retrying" >&2
+    exit 1
+  fi
+  delay=$((attempt * 5))
+  echo "gradle hit a transient network error (attempt $attempt/$max_attempts); retrying in ${delay}s" >&2
+  sleep "$delay"
+done
 
 unsigned=app/build/outputs/apk/release/app-release.apk
 apk="$out/t3code-preview-${version_name}.apk"
